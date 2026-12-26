@@ -40,7 +40,9 @@ def top():
     return m[1] if m else "?"
 
 
-def note(name, ok): log.append(("通过 " if ok else "失败 ") + name); print(log[-1], flush=True)
+def note(name, ok):
+    log.append(("通过 " if ok else "失败 ") + name); print(log[-1], flush=True)
+    if not ok and sum(x.startswith("画面") for x in log) < 4: log.append("画面 " + top() + "：" + " | ".join(t for t, c, b in nodes() if t)[:260])
 def has(t): return t in ui()
 
 
@@ -61,6 +63,7 @@ def main():
     sh(f"cmd role add-role-holder android.app.role.HOME {PKG}")
     sh(f"settings put secure enabled_accessibility_services {PKG}/com.gongren.child.Guard; settings put secure accessibility_enabled 1"); time.sleep(3)
     sh("input keyevent 3"); time.sleep(3)
+    log.append("开关 " + sh("settings get secure enabled_accessibility_services") + " " + sh("wm size"))
     tap("开始管理", 12); note("管理生效后回到首页", has("申请用手机") and not has("没有全部打开"))
     settings, chrome = "am start -a android.settings.SETTINGS", "monkey -p com.android.chrome -c android.intent.category.LAUNCHER 1"
     blocked("系统设置", settings); blocked("浏览器", chrome)
