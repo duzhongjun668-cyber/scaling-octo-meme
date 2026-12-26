@@ -1,0 +1,16 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.gongren.child'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.gongren.solo'
+        minSdk 28
+        targetSdk 34
+        versionCode 2
+        versionName '0.2'
+    }
+    sourceSets {
+        main { java.srcDirs += '../common/java'; res.srcDirs += '../common/res' }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
