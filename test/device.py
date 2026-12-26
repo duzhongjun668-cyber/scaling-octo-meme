@@ -29,10 +29,10 @@ def tap(text, scroll=6):
     note(f"找不到按钮：{text}", False); return False
 
 
-def fill(i, v):
+def fill(i, v, dialog=False):
     e = [b for t, c, b in nodes() if c.endswith("EditText")]
     if len(e) <= i: note(f"找不到输入框 {i}", False); return
-    b = e[i]; sh(f"input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}"); time.sleep(.6); sh(f"input text {v}"); time.sleep(.4); sh("input keyevent 111"); time.sleep(.6)
+    b = e[i]; sh(f"input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}"); time.sleep(.6); sh(f"input text {v}"); time.sleep(.4); (None if dialog else sh("input keyevent 111")); time.sleep(.6)
 
 
 def top():
@@ -83,10 +83,10 @@ def main():
     # 学习结束，回到首页，再用密码卸载
     if has("还可以学习"): tap("我用完了")
     note("结束后回到首页", has("申请用手机"))
-    tap("家长设置"); fill(0, "246810"); tap("确定"); note("进入家长设置", has("每天最多用多久"))
+    tap("家长设置"); fill(0, "246810", True); tap("确定"); note("进入家长设置", has("每天最多用多久"))
     tap("放行 10 分钟", 14); time.sleep(2); t = top(); note(f"家长放行后能进系统设置（{t}）", t != PKG)
     sh("input keyevent 3"); time.sleep(2); tap("点这里马上恢复"); blocked("恢复管理后系统设置", settings)
-    tap("家长设置"); fill(0, "246810"); tap("确定"); tap("卸载公韧亲子", 16); fill(0, "999999"); tap("确认卸载"); note("错误密码不能卸载", PKG in sh("pm list packages " + PKG) and has("卸载以后"))
+    tap("家长设置"); fill(0, "246810", True); tap("确定"); tap("卸载公韧亲子", 16); fill(0, "999999"); tap("确认卸载"); note("错误密码不能卸载", PKG in sh("pm list packages " + PKG) and has("卸载以后"))
     fill(0, "246810"); tap("确认卸载"); time.sleep(4)
     n = [x for x in nodes() if x[0].upper() in ("OK", "确定", "UNINSTALL", "卸载")]
     if n: b = n[-1][2]; sh(f"input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}"); time.sleep(5)
