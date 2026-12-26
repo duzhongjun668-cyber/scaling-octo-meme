@@ -6,8 +6,15 @@ android {
         applicationId 'com.gongren.solo'
         minSdk 28
         targetSdk 34
-        versionCode 2
-        versionName '0.2'
+        versionCode 3
+        versionName '0.3'
+    }
+    signingConfigs {
+        debug {
+            // 自动打包时使用固定的测试签名，这样新版可以直接覆盖旧版
+            def ks = System.getenv('GONGREN_KEYSTORE')
+            if (ks) { storeFile file(ks); storePassword 'android'; keyAlias 'androiddebugkey'; keyPassword 'android' }
+        }
     }
     sourceSets {
         main { java.srcDirs += '../common/java'; res.srcDirs += '../common/res' }

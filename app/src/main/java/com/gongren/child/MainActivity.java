@@ -1,12 +1,17 @@
 package com.gongren.child;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.admin.DevicePolicyManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -33,6 +38,7 @@ public class MainActivity extends Activity {
     private Ui u;
     private TextView clock;
     private String screen = "";
+    static boolean front; // 公韧亲子正显示在屏幕上
 
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -44,22 +50,25 @@ public class MainActivity extends Activity {
     };
 
     @Override protected void onCreate(Bundle b) { super.onCreate(b); u = new Ui(this); home(); }
-    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); home(); }
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); if (screen.equals("wizard")) wizard(); else home(); }
 
     @Override protected void onResume() {
         super.onResume();
+        front = true;
         Store.closePedia(this);
         if (!Store.learning(this)) Store.closeUse(this);
         if (Policy.isOwner(this) && Store.hasPin(this)) {
             Policy.apply(this);
             if (Policy.dpm(this).isLockTaskPermitted(getPackageName())) startLockTask();
         }
-        if (study() && !Store.learning(this)) home();
+        if (Store.guard(this)) Policy.apply(this);
+        if (screen.equals("wizard")) wizard();
+        else if (screen.equals("home") || (study() && !Store.learning(this))) home();
         ui.removeCallbacks(tick);
         ui.post(tick);
     }
 
-    @Override protected void onPause() { ui.removeCallbacks(tick); super.onPause(); }
+    @Override protected void onPause() { front = false; ui.removeCallbacks(tick); super.onPause(); }
     @Override public void onBackPressed() { home(); } // 桌面没有“上一层”
 
     private boolean study() { return screen.startsWith("study"); }
@@ -72,8 +81,10 @@ public class MainActivity extends Activity {
 
     // ---------- 首页 ----------
     private void home() {
-        if (!Policy.isOwner(this) && !Store.trial(this)) { setup(); return; }
+        boolean owner = Policy.isOwner(this), guard = Store.guard(this);
+        if (!owner && !guard && !Store.trial(this) && !Store.wizard(this)) { setup(); return; }
         if (!Store.hasPin(this)) { firstPin(); return; }
+        if (Store.wizard(this)) { wizard(); return; }
         if (Store.learning(this)) { learn(); return; }
         screen = "home";
         u.begin(Ui.TEAL, Ui.TEAL);
@@ -85,7 +96,9 @@ public class MainActivity extends Activity {
         clock = u.bold(u.text(u.page, LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")), 68, Ui.WHITE));
         String name = Store.settings(this).optString("childName", "");
         u.bold(u.text(u.page, name.isEmpty() ? "你好" : name + "，你好", 22, Ui.WHITE));
-        if (!Policy.isOwner(this)) u.text(u.page, "体验模式：其他软件还没有被禁止", 14, Ui.YELLOW);
+        if (!owner && !guard) u.text(u.page, "体验模式：其他软件还没有被禁止", 14, Ui.YELLOW);
+        if (guard && !Policy.ready(this)) u.button(u.page, "管理没有全部打开，请家长来检查", Ui.RED, Ui.WHITE, 52, () -> parent(this::repair));
+        if (guard && Store.paused(this)) u.button(u.page, "现在是暂停状态，点这里马上恢复管理", Ui.YELLOW, Ui.INK, 52, () -> { Store.pause(this, 0); Policy.apply(this); home(); });
         u.page.addView(new View(this), new LinearLayout.LayoutParams(-1, 0, 1));
         u.item(u.page, "phone", Ui.YELLOW, Ui.INK, Ui.YELLOW, Ui.INK, 68, "打电话", "打给爸爸、妈妈和家人", null, this::calls);
         u.item(u.page, "ask", Ui.WHITE, Ui.INK, Ui.WHITE, Ui.INK, 68, "申请用手机", "告诉家长想学什么", null, this::request);
@@ -94,11 +107,67 @@ public class MainActivity extends Activity {
 
     private void setup() {
         page("setup", "公韧亲子", "小孩单机版", false);
-        LinearLayout a = u.card(u.page, "先体验");
-        u.text(a, "不用恢复出厂设置，马上能试申请、输密码、学习和到时结束。不会禁止其他软件。", 16, Ui.INK);
-        u.button(a, "进入体验模式", Ui.TEAL, Ui.WHITE, 56, () -> { Store.setTrial(this, true); home(); });
-        LinearLayout b = u.card(u.page, "正式管理");
-        u.text(b, "从开机起由公韧亲子控制整台手机，禁止安装软件、短视频、网页、游戏等，卸载必须输入家长密码。需要一台恢复过出厂设置、没有登录账号的安卓手机，再用电脑执行说明文件里的命令，然后重新打开这里。", 16, Ui.INK);
+        LinearLayout a = u.card(u.page, "接管这台手机");
+        u.text(a, "不用恢复出厂设置，也不用电脑。家长跟着提示打开几个开关，大约 3 分钟。之后开机就进入公韧亲子，其他软件一打开就会退回来，卸载要输家长密码。", 16, Ui.INK);
+        u.button(a, "开始设置", Ui.TEAL, Ui.WHITE, 56, () -> { Store.setWizard(this, true); home(); });
+        LinearLayout b = u.card(u.page, "先看看流程");
+        u.text(b, "只体验申请、输密码和学习，不会禁止其他软件。", 16, Ui.INK);
+        u.button(b, "进入体验模式", Ui.WHITE, Ui.INK, 52, () -> { Store.setTrial(this, true); home(); });
+    }
+
+    // ---------- 设置向导：每个开关都由家长亲手打开 ----------
+    private void repair() { Store.pause(this, 10); Policy.apply(this); wizard(); }
+
+    private void wizard() {
+        page("wizard", "接管这台手机", "请家长操作，打开后会自动打勾", false);
+        step("1. 允许拨打电话", "让孩子能一键打给家长。", Policy.canCall(this), "去允许", () -> requestPermissions(new String[]{Manifest.permission.CALL_PHONE}, 1));
+        step("2. 打开“公韧亲子 管理”", "进入后找“已下载的应用”或“已安装的服务”，点“公韧亲子 管理”，打开开关。它只看当前打开的是哪个软件，不读取屏幕内容。", Policy.guardOn(this), "去打开", () -> go(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        if (!Policy.guardOn(this)) {
+            LinearLayout h = u.card(u.page, null);
+            u.text(h, "开关是灰色，或提示“受限制的设置”？先点一次那个开关，再点下面的按钮，在右上角三个点里选“允许受限制的设置”，然后回到第 2 步。", 15, Ui.INK);
+            u.button(h, "打开应用信息", Ui.WHITE, Ui.INK, 48, () -> go(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null))));
+        }
+        step("3. 防止被直接卸载", "打开“设备管理”。以后卸载要在公韧亲子里输家长密码。", Policy.isAdmin(this), "去打开", () -> go(new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, Policy.admin(this)).putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "防止小孩直接卸载公韧亲子。")));
+        step("4. 设为手机桌面", "选“公韧亲子”。这样开机和按主页键都会进入这里。", Policy.isHome(this), "去设置", () -> go(new Intent(Settings.ACTION_HOME_SETTINGS)));
+        LinearLayout k = u.card(u.page, "5. 不让系统关掉它");
+        u.text(k, "在电池设置里把公韧亲子设为“不限制”。小米、华为、OPPO、vivo 还要在手机管家里允许“自启动”。", 15, Ui.INK);
+        u.button(k, "打开电池设置", Ui.WHITE, Ui.INK, 48, () -> go(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)));
+        LinearLayout d = u.card(u.page, "6. 登录 DeepSeek（要用 AI 才需要）");
+        u.text(d, "先装好 DeepSeek 并由家长登录一次。以后孩子点一下就能进去，不用填密钥。", 15, Ui.INK);
+        u.button(d, "打开 DeepSeek", Ui.WHITE, Ui.INK, 48, this::login);
+        boolean ok = Policy.ready(this);
+        u.button(u.page, ok ? "开始管理" : "第 2、3、4 步都打勾后才能开始", ok ? Ui.TEAL : Ui.SOFT, ok ? Ui.WHITE : Ui.GREY, 60, () -> {
+            if (!Policy.ready(this)) { u.toast("还有步骤没有完成"); wizard(); return; }
+            Store.setTrial(this, false);
+            Store.setGuard(this, true);
+            Policy.apply(this);
+            u.toast("管理已生效");
+            home();
+        });
+        if (!Store.guard(this)) u.button(u.page, "先不设置", Ui.SOFT, Ui.INK, 52, () -> { Store.setWizard(this, false); home(); });
+        else u.button(u.page, "返回首页", Ui.SOFT, Ui.INK, 52, this::home);
+    }
+
+    private void step(String title, String about, boolean done, String act, Runnable run) {
+        LinearLayout c = u.card(u.page, title + (done ? "  ✓" : ""));
+        if (done) { u.bold(u.text(c, "已打开", 15, Ui.TEAL)); return; }
+        u.text(c, about, 15, Ui.INK);
+        u.button(c, act, Ui.TEAL, Ui.WHITE, 50, run);
+    }
+
+    private void go(Intent i) {
+        try { startActivity(i); } catch (RuntimeException e) { u.toast("这台手机没有这个页面，请在系统设置里手动打开"); }
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) { if (screen.equals("wizard")) wizard(); }
+
+    /** 家长登录用：管理中会先放行 10 分钟。 */
+    private void login() {
+        if (Store.guard(this)) { Store.pause(this, 10); Policy.apply(this); }
+        Intent i = getPackageManager().getLaunchIntentForPackage(Policy.DEEPSEEK);
+        if (i == null) { u.toast("还没有安装，正在打开应用商店"); i = new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + Policy.DEEPSEEK)); }
+        go(i);
     }
 
     private void firstPin() {
@@ -111,7 +180,7 @@ public class MainActivity extends Activity {
             Store.setPin(this, s);
             Policy.apply(this);
             if (Policy.isOwner(this)) startLockTask();
-            settings();
+            if (Store.wizard(this)) wizard(); else settings();
         });
     }
 
@@ -124,7 +193,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < list.size(); i++) {
             String[] x = list.get(i);
             u.item(u.page, "phone", colors[i % 4], Ui.WHITE, Ui.SOFT, Ui.INK, 60, x[0], null, "拨打", () -> {
-                try { startActivity(new Intent(Policy.isOwner(this) ? Intent.ACTION_CALL : Intent.ACTION_DIAL, Uri.fromParts("tel", x[1], null))); }
+                try { startActivity(new Intent(Policy.canCall(this) ? Intent.ACTION_CALL : Intent.ACTION_DIAL, Uri.fromParts("tel", x[1], null))); }
                 catch (RuntimeException e) { u.toast("这台手机打不出电话"); }
             });
         }
@@ -209,10 +278,10 @@ public class MainActivity extends Activity {
 
         LinearLayout[] tile = new LinearLayout[4];
         int n = 0;
-        if (Store.open(this, "search")) tile[n++] = u.tile("find", Ui.BLUE, "查资料", "有问题就问 AI", () -> chat("search", "查资料", "AI 直接回答，不打开网页", "输入问题"));
+        if (Store.open(this, "search")) tile[n++] = u.tile("find", Ui.BLUE, "查资料", "有问题就问 AI", () -> deepseek("search"));
         if (Store.open(this, "practice")) tile[n++] = u.tile("pen", Ui.ORANGE, "年级练习", Store.grade(this) + " 年级", this::practice);
         if (Store.open(this, "pedia")) tile[n++] = u.tile("globe", Ui.GREEN, "斑马百科", "看世界，学科学", this::pedia);
-        if (Store.open(this, "class")) tile[n++] = u.tile("board", Ui.ROSE, "AI 课堂", "一对一慢慢讲", () -> chat("class", "AI 课堂", "一次学一小步", "今天想学什么？"));
+        if (Store.open(this, "class")) tile[n++] = u.tile("board", Ui.ROSE, "AI 课堂", "一对一慢慢讲", () -> deepseek("class"));
         for (int i = 0; i < n; i += 2) u.tiles(u.page, tile[i], i + 1 < n ? tile[i + 1] : null);
         u.button(u.page, "我用完了", Ui.SOFT, Ui.INK, 56, () -> {
             Policy.stopLearning(this);
@@ -280,59 +349,23 @@ public class MainActivity extends Activity {
         u.pair(u.page, u.button(null, "给点提示", Ui.SOFT, Ui.INK, 0, () -> { if (!done[0]) say.setText(q.hint); }), submit[0], 56);
     }
 
-    private void chat(String mode, String title, String sub, String hint) {
-        page("study-chat", title, sub, true);
-        String key = Store.p(this).getString("aiKey", "");
-        if (key.isEmpty()) { u.text(u.page, "家长还没有设置 AI。设置好以后就能提问了。", 17, Ui.INK); return; }
-        u.text(u.page, "AI 也会答错，重要的内容请和家长或老师确认。", 14, Ui.GREY);
-        LinearLayout log = u.box(LinearLayout.VERTICAL);
-        u.page.addView(log);
-        u.foot.setPadding(u.dp(24), u.dp(8), u.dp(24), u.dp(16));
-        EditText in = u.field(null, hint, TEXT);
-        in.setMaxLines(3);
-        u.foot.addView(in, new LinearLayout.LayoutParams(0, -2, 1));
-        JSONArray messages = new JSONArray();
-        boolean[] busy = {false};
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(u.dp(84), u.dp(52));
-        lp.leftMargin = u.dp(8);
-        u.foot.addView(u.button(null, "发送", Ui.TEAL, Ui.WHITE, 0, () -> {
-            String s = in.getText().toString().trim();
-            if (busy[0] || s.isEmpty()) return;
-            if (s.length() > 500) { u.toast("问题太长了，分开问吧"); return; }
-            if (Store.count(this, LocalDate.now().toString(), "ai") >= Store.settings(this).optInt("aiLimit", 30)) { u.toast("今天的提问次数用完了"); return; }
-            busy[0] = true;
-            in.setText("");
-            say(log, s, true);
-            TextView reply = say(log, "正在想……", false);
-            messages.put(json("role", "user", "content", s));
-            int grade = Store.grade(this);
-            new Thread(() -> {
-                String a = null, e = null;
-                try { a = Ai.ask(key, mode, grade, messages); }
-                catch (java.net.SocketTimeoutException | java.net.UnknownHostException | java.net.ConnectException x) { e = "没有连上网络，请稍后再试"; }
-                catch (java.io.IOException x) { e = x.getMessage(); }
-                catch (Exception x) { e = "AI 暂时没有回答，请再问一次"; }
-                String answer = a, error = e;
-                ui.post(() -> {
-                    busy[0] = false;
-                    if (answer == null) messages.remove(messages.length() - 1);
-                    else { messages.put(json("role", "assistant", "content", answer)); Store.addCount(this, "ai", 1); }
-                    reply.setText(answer == null ? error : answer);
-                });
-            }).start();
-        }), lp);
-    }
-
-    private TextView say(LinearLayout log, String s, boolean me) {
-        TextView t = u.label(s, 17, me ? Ui.WHITE : Ui.INK);
-        t.setBackground(u.round(me ? Ui.BLUE : Ui.SOFT, 18));
-        t.setPadding(u.dp(16), u.dp(12), u.dp(16), u.dp(12));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.gravity = me ? Gravity.END : Gravity.START;
-        lp.topMargin = u.dp(12);
-        if (me) lp.leftMargin = u.dp(48); else lp.rightMargin = u.dp(32);
-        log.addView(t, lp);
-        return t;
+    // ---------- 直接打开家长登录好的 DeepSeek ----------
+    private void deepseek(String mode) {
+        boolean search = mode.equals("search");
+        page("study-ai", search ? "查资料" : "AI 课堂", "用 DeepSeek，家长已经登录好", true);
+        u.hero(u.page, search ? "find" : "board", search ? Ui.BLUE : Ui.ROSE, search ? "想知道什么？" : "今天想学什么？", "点下面的按钮进入 DeepSeek，学习时间到会自动回来。");
+        u.button(u.page, "打开 DeepSeek", Ui.TEAL, Ui.WHITE, 64, () -> {
+            Intent i = getPackageManager().getLaunchIntentForPackage(Policy.DEEPSEEK);
+            if (i == null) { u.toast("还没有安装 DeepSeek，请家长先装好"); return; }
+            String say = "我是小学" + Store.grade(this) + "年级的学生，请用我听得懂的话，" + (search
+                    ? "简短地回答。遇到作业题只给思路，不要直接给答案。我的问题是："
+                    : "一步一步给我上课。每次只讲一小步，再问我一个小问题。我想学：");
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("开头", say));
+            Policy.apply(this);
+            startActivity(i);
+            u.toast("开头的话已复制，长按输入框就能粘贴");
+        });
+        u.text(u.page, "AI 也会答错，重要的内容请和家长或老师确认。不要告诉它姓名、地址和学校。", 14, Ui.GREY);
     }
 
     // ---------- 家长设置 ----------
@@ -349,7 +382,6 @@ public class MainActivity extends Activity {
         LinearLayout a = u.card(u.page, "今天");
         u.row(a, "已用", Store.used(this) / 60_000 + " 分钟");
         u.row(a, "练习", Store.count(this, today, "practice") + " 题，对 " + Store.count(this, today, "right") + " 题");
-        u.row(a, "问 AI", Store.count(this, today, "ai") + " 次");
         u.button(a, "最近 7 天", Ui.WHITE, Ui.INK, 48, this::report);
         choose("每天最多用多久", "dailyMinutes", new int[]{30, 45, 60, 90}, " 分", 60);
         LinearLayout f = u.card(u.page, "开放哪些功能");
@@ -382,19 +414,15 @@ public class MainActivity extends Activity {
             u.toast("已保存 " + Store.contacts(this).size() + " 个联系人");
         });
 
-        LinearLayout d = u.card(u.page, "AI（查资料、AI 课堂）");
-        boolean has = !Store.p(this).getString("aiKey", "").isEmpty();
-        u.text(d, has ? "已设置密钥。孩子的提问会发送给 DeepSeek。" : "填写家长自己的 DeepSeek 密钥后才能用，费用由该账户承担。孩子的提问会发送给 DeepSeek。", 15, Ui.INK);
-        EditText key = u.field(d, has ? "填写新密钥可更换" : "DeepSeek 密钥", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        u.button(d, "保存密钥", Ui.TEAL, Ui.WHITE, 52, () -> {
-            String k = key.getText().toString().trim();
-            if (k.isEmpty()) { u.toast("请先填写密钥"); return; }
-            Store.p(this).edit().putString("aiKey", k).commit();
-            key.setText("");
-            u.toast("已保存");
-        });
-        if (has) u.button(d, "删除密钥", Ui.WHITE, Ui.INK, 48, () -> { Store.p(this).edit().remove("aiKey").commit(); settings(); });
-        choose("每天最多问 AI", "aiLimit", new int[]{10, 30, 60}, " 次", 30);
+        LinearLayout d = u.card(u.page, "DeepSeek（查资料、AI 课堂）");
+        u.text(d, "由家长登录一次就行，不用填密钥。孩子的提问会发送给 DeepSeek，记录在登录的账号里，家长在自己手机上登录同一账号就能看到。", 15, Ui.INK);
+        u.button(d, "打开 DeepSeek 登录", Ui.TEAL, Ui.WHITE, 52, this::login);
+        if (Store.guard(this)) {
+            LinearLayout g = u.card(u.page, "暂停管理");
+            u.text(g, "家长要用系统设置或装软件时，先放行 10 分钟，到时自动恢复。", 15, Ui.INK);
+            u.button(g, "放行 10 分钟", Ui.WHITE, Ui.INK, 48, () -> { Store.pause(this, 10); Policy.apply(this); u.toast("已放行 10 分钟"); go(new Intent(Settings.ACTION_SETTINGS)); });
+            u.button(g, "检查管理开关", Ui.WHITE, Ui.INK, 48, this::repair);
+        } else if (!Policy.isOwner(this)) u.button(u.page, "接管这台手机", Ui.TEAL, Ui.WHITE, 56, () -> { Store.setWizard(this, true); wizard(); });
 
         LinearLayout e = u.card(u.page, "更换家长密码");
         EditText pin = u.pin(e, "新密码，6 到 12 位数字");
@@ -410,19 +438,24 @@ public class MainActivity extends Activity {
     // ---------- 卸载：必须再输一次家长密码 ----------
     private void uninstall() {
         page("uninstall", "卸载公韧亲子", "必须由家长输入密码", true);
-        boolean owner = Policy.isOwner(this);
+        boolean owner = Policy.isOwner(this), managed = owner || Store.guard(this);
         LinearLayout a = u.card(u.page, "卸载以后");
         u.text(a, "• 所有禁止规则都会取消，手机恢复普通状态\n• 这台手机里的设置和学习记录会删除"
                 + (owner ? "\n• 以后要再用，需要重新用电脑设置" : ""), 16, Ui.INK);
-        if (!owner) u.text(a, "现在是体验模式，没有接管手机，所以系统设置里也能直接卸载。正式管理后，只能在这里输密码卸载。", 14, Ui.GREY);
+        if (!managed) u.text(a, "现在是体验模式，没有接管手机，所以系统设置里也能直接卸载。接管后，要在这里输密码卸载。", 14, Ui.GREY);
         EditText pin = u.pin(u.card(u.page, "家长密码"), "请不要让孩子看到");
         pin.setTextSize(24);
         u.button(u.page, "确认卸载", Ui.RED, Ui.WHITE, 60, () -> {
             if (!check(pin)) return;
             free();
-            startActivity(new Intent(Intent.ACTION_DELETE, Uri.fromParts("package", getPackageName(), null)));
+            // 系统撤销“设备管理”需要一点时间，稍等再弹出卸载确认
+            ui.postDelayed(() -> go(new Intent(Intent.ACTION_DELETE, Uri.fromParts("package", getPackageName(), null))), 1_200);
         });
-        u.button(u.page, owner ? "只解除管理，不卸载" : "只退出体验模式", Ui.SOFT, Ui.INK, 56, () -> { if (check(pin)) free(); });
+        u.button(u.page, managed ? "只解除管理，不卸载" : "只退出体验模式", Ui.SOFT, Ui.INK, 56, () -> {
+            if (!check(pin)) return;
+            free();
+            if (Policy.isHome(this)) { u.toast("请选回原来的桌面"); go(new Intent(Settings.ACTION_HOME_SETTINGS)); }
+        });
         u.button(u.page, "不卸载了", Ui.SOFT, Ui.INK, 56, this::home);
     }
 
@@ -433,6 +466,9 @@ public class MainActivity extends Activity {
             try { stopLockTask(); } catch (RuntimeException ignored) { }
             Policy.release(this);
         }
+        Store.setGuard(this, false);
+        if (Policy.isAdmin(this)) Policy.dpm(this).removeActiveAdmin(Policy.admin(this));
+        if (Guard.instance != null) Guard.instance.disableSelf();
         Store.setTrial(this, false);
         home();
     }

@@ -39,6 +39,15 @@ final class Store {
     static boolean trial(Context c) { return p(c).getBoolean("trial", false); }
     static void setTrial(Context c, boolean on) { p(c).edit().putBoolean("trial", on).commit(); }
 
+    // ---- 简易接管（不恢复出厂设置）；paused 是家长输密码后的临时放行 ----
+    static boolean guard(Context c) { return p(c).getBoolean("guard", false); }
+    static void setGuard(Context c, boolean on) { p(c).edit().putBoolean("guard", on).putBoolean("wizard", false).putLong("pause", 0).commit(); }
+    static boolean wizard(Context c) { return p(c).getBoolean("wizard", false); }
+    static void setWizard(Context c, boolean on) { p(c).edit().putBoolean("wizard", on).commit(); }
+    static long pauseEnd(Context c) { return p(c).getLong("pause", 0); }
+    static boolean paused(Context c) { return pauseEnd(c) > System.currentTimeMillis(); }
+    static void pause(Context c, int minutes) { p(c).edit().putLong("pause", minutes == 0 ? 0 : System.currentTimeMillis() + minutes * 60_000L).commit(); }
+
     // ---- 每天的学习记录，保留 14 天 ----
     static JSONObject log(Context c) {
         try { return new JSONObject(p(c).getString("log", "{}")); } catch (JSONException e) { return new JSONObject(); }

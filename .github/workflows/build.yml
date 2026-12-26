@@ -11,7 +11,29 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.7' }
-      - run: gradle --no-daemon assembleDebug
-      - run: mv app/build/outputs/apk/debug/app-debug.apk gongren-solo.apk
+      - uses: actions/cache@v4
+        with: { path: ~/gongren-key, key: gongren-test-key-1 }
+      - name: 测试签名
+        run: |
+          mkdir -p ~/gongren-key
+          [ -f ~/gongren-key/debug.keystore ] || keytool -genkeypair -keystore ~/gongren-key/debug.keystore -storepass android -keypass android -alias androiddebugkey -dname "CN=Gongren Test" -keyalg RSA -keysize 2048 -validity 10000
+          echo "GONGREN_KEYSTORE=$HOME/gongren-key/debug.keystore" >> "$GITHUB_ENV"
+      - name: 编译
+        run: |
+          set -o pipefail
+          gradle --no-daemon assembleDebug 2>&1 | tee out.txt || { m=$(grep -E "error:|e: |What went wrong" -A3 out.txt | head -40 | sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g'); echo "::error title=build::$m"; exit 1; }
+          mv app/build/outputs/apk/debug/app-debug.apk gongren-solo.apk
       - uses: actions/upload-artifact@v4
         with: { name: gongren-solo, path: gongren-solo.apk }
+      - name: 打开虚拟手机加速
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: 虚拟手机测试
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: python3 test/device.py

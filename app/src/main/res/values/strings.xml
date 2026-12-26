@@ -1,1 +1,5 @@
-<resources><string name="app_name">公韧亲子</string></resources>
+<resources>
+    <string name="app_name">公韧亲子</string>
+    <string name="guard_name">公韧亲子 管理</string>
+    <string name="guard_about">小孩打开没有允许的软件时，自动退回公韧亲子。只查看当前打开的是哪个软件，不读取屏幕内容，不记录输入，也不上传任何数据。</string>
+</resources>
