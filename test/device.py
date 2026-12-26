@@ -54,6 +54,8 @@ def blocked(name, cmd):
 
 
 def main():
+    sh("settings put global hide_error_dialogs 1"); time.sleep(40)  # 等虚拟手机稳定
+    if has("Close app"): tap("Close app")
     subprocess.run(["adb", "install", "-r", "gongren-solo.apk"], check=True)
     sh(f"am start -n {MAIN}"); time.sleep(4)
     tap("开始设置"); fill(0, "246810"); fill(1, "246810"); tap("保存"); note("进入设置向导", has("公韧亲子 管理"))
