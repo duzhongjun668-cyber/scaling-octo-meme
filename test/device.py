@@ -22,8 +22,8 @@ def nodes(): return [(m[1], m[2], [int(v) for v in re.findall(r"\d+", m[3])]) fo
 
 def tap(text, scroll=6):
     for _ in range(scroll):
-        for t, c, b in nodes():
-            if text in t and b[3] - b[1] > 8:
+        for t, c, b in sorted(nodes(), key=lambda n: (n[0] != text, not n[1].endswith("Button"))):
+            if text in t and b[3] - b[1] > 30:
                 sh(f"input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}"); time.sleep(1.2); return True
         sh("input swipe 500 1300 500 700 300"); time.sleep(.8)
     note(f"找不到按钮：{text}", False); return False
